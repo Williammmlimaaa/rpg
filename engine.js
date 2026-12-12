@@ -9,19 +9,19 @@ let estadoJogo = {
   turno: "jogador", // 'jogador' | 'inimigo'
   inimigos: [],
   projeteis: [],
+  estrelasCaindo: [],
   particulas: [],
   textosFlutuantes: [],
   falas: [],
   dominioCapilarTimer: 0,
-  portal: { ativo: false, x: 870, y: 270, raio: 34, angulo: 0 },
+  portal: { ativo: false, x: 875, y: 270, raio: 36, angulo: 0 },
   timeScale: 1,
   slowMoTimer: 0,
   teclas: {},
-  destinoClique: null,
   acaoEmAndamento: false
 };
 
-// --- Inicialização da Tela de Seleção ---
+// --- Tela de Seleção ---
 function renderizarSelecao() {
   const grid = document.getElementById("lista-herois");
   grid.innerHTML = "";
@@ -31,14 +31,14 @@ function renderizarSelecao() {
     card.className = "card-heroi";
     card.innerHTML = `
       <div class="card-topo">
-        <div class="avatar-preview" style="background:${p.corPrincipal}">${p.nome[0]}</div>
+        <canvas class="mini-retrato" width="68" height="68" data-heroi="${p.id}"></canvas>
         <div>
           <h3>${p.nome}</h3>
           <span class="tag-classe">${p.classe}</span>
         </div>
       </div>
       <ul class="lista-poderes">
-        <li><strong>HP:</strong> ${p.hpMax} | <strong>Movimento:</strong> ${p.movimentoPorTurno}</li>
+        <li><strong>HP:</strong> ${p.hpMax} | <strong>Movimento (WASD):</strong> ${p.movimentoPorTurno}</li>
         <li><strong>Básico (${p.ataqueBasico.nome}):</strong> ${p.ataqueBasico.descricao}</li>
         <li><strong>Especial (${p.especial.nome}):</strong> ${p.especial.descricao}</li>
         ${p.resumoPassivas.map((pas) => `<li><strong>Passiva:</strong> ${pas}</li>`).join("")}
@@ -46,6 +46,10 @@ function renderizarSelecao() {
       <button class="btn-primario" onclick="iniciarJogo('${p.id}')">Jogar com ${p.nome}</button>
     `;
     grid.appendChild(card);
+  });
+
+  document.querySelectorAll(".mini-retrato").forEach((c) => {
+    desenharPersonagem(c.getContext("2d"), c.dataset.heroi, 34, 42, 1, 0, false, false);
   });
 }
 
@@ -63,17 +67,19 @@ function carregarFase(indice) {
 
   estadoJogo.heroi = {
     ...base,
-    x: 130,
+    x: 140,
     y: 270,
-    raio: 20,
+    raio: 22,
     hp: base.hpMax,
-    energia: 40,
+    energia: 60,
     movimentoRestante: base.movimentoPorTurno,
     reviveu: false,
     bonusDano: 1,
     auraRoxa: false,
     voando: false,
-    anguloOrbe: 0
+    bolaCabelo: false,
+    anguloOrbe: 0,
+    tempoAnim: 0
   };
 
   estadoJogo.inimigos = fase.inimigos.map((ini, idx) => ({
@@ -84,59 +90,72 @@ function carregarFase(indice) {
   }));
 
   estadoJogo.projeteis = [];
+  estadoJogo.estrelasCaindo = [];
   estadoJogo.particulas = [];
   estadoJogo.textosFlutuantes = [];
   estadoJogo.falas = [];
   estadoJogo.dominioCapilarTimer = 0;
   estadoJogo.modo = "exploracao";
   estadoJogo.turno = "jogador";
-  estadoJogo.destinoClique = null;
   estadoJogo.acaoEmAndamento = false;
   estadoJogo.portal.ativo = false;
+  document.getElementById("banner-instrucao").classList.add("oculto");
 
   document.getElementById("badge-fase").textContent = `Fase ${indice + 1}: ${fase.nome}`;
   document.getElementById("hud-nome-heroi").textContent = base.nome;
   document.getElementById("nome-basico").textContent = base.ataqueBasico.nome;
-  document.getElementById("desc-basico").textContent = base.ataqueBasico.descricao;
+  document.getElementById("desc-basico").textContent = `Clique Mouse • +${base.ataqueBasico.ganhaEnergia} En.`;
   document.getElementById("nome-especial").textContent = base.especial.nome;
-  document.getElementById("desc-especial").textContent = `${base.especial.custoEnergia} Energia`;
+  document.getElementById("desc-especial").textContent = `Tecla E • ${base.especial.custoEnergia} En.`;
 
   atualizarHUD();
-  registrarLog("Exploração livre: ande com WASD/Setas ou clique no chão. Aproxime-se dos inimigos para iniciar o combate!");
+  registrarLog("Ande com WASD/Setas. Clique do mouse = Ataque Básico | Aperte E = Especial.");
 }
 
-// --- Controles e Eventos ---
+// --- Controles: Teclado (WASD + E) e Mouse (Ataque Básico / Mira) ---
 window.addEventListener("keydown", (e) => {
-  estadoJogo.teclas[e.key.toLowerCase()] = true;
+  const tecla = e.key.toLowerCase();
+  estadoJogo.teclas[tecla] = true;
+
+  if (tecla === "e" && estadoJogo.heroi && estadoJogo.heroi.hp > 0) {
+    if (estadoJogo.turno === "jogador" && !estadoJogo.acaoEmAndamento && estadoJogo.modo !== "portal") {
+      usarEspecial();
+    }
+  }
 });
+
 window.addEventListener("keyup", (e) => {
   estadoJogo.teclas[e.key.toLowerCase()] = false;
 });
 
 canvas.addEventListener("click", (e) => {
-  const rect = canvas.getBoundingClientRect();
-  const scaleX = canvas.width / rect.width;
-  const scaleY = canvas.height / rect.height;
-  const x = (e.clientX - rect.left) * scaleX;
-  const y = (e.clientY - rect.top) * scaleY;
+  const h = estadoJogo.heroi;
+  if (!h || h.hp <= 0) return;
 
-  if (estadoJogo.modo === "mirando_especial" && estadoJogo.heroi.id === "kravenia") {
+  const rect = canvas.getBoundingClientRect();
+  const x = ((e.clientX - rect.left) * canvas.width) / rect.width;
+  const y = ((e.clientY - rect.top) * canvas.height) / rect.height;
+
+  // Se Kravenia ativou Especial (E) e está esperando o clique na arena
+  if (estadoJogo.modo === "mirando_especial" && h.id === "kravenia") {
     executarEspecialKravenia(x, y);
     return;
   }
 
-  if (estadoJogo.turno === "jogador" && !estadoJogo.acaoEmAndamento) {
-    estadoJogo.destinoClique = { x, y };
+  // Clique do mouse lança o Ataque Básico mirando no ponto/inimigo clicado
+  if (estadoJogo.turno === "jogador" && !estadoJogo.acaoEmAndamento && estadoJogo.modo !== "portal") {
+    lancarAtaqueBasicoNoPonto(x, y);
   }
 });
 
 document.getElementById("btn-basico").addEventListener("click", () => {
-  if (estadoJogo.turno !== "jogador" || estadoJogo.acaoEmAndamento) return;
-  usarAtaqueBasico();
+  if (estadoJogo.turno !== "jogador" || estadoJogo.acaoEmAndamento || !estadoJogo.heroi) return;
+  const { inimigo } = encontrarInimigoMaisProximo(estadoJogo.heroi);
+  if (inimigo) lancarAtaqueBasicoNoPonto(inimigo.x, inimigo.y);
 });
 
 document.getElementById("btn-especial").addEventListener("click", () => {
-  if (estadoJogo.turno !== "jogador" || estadoJogo.acaoEmAndamento) return;
+  if (estadoJogo.turno !== "jogador" || estadoJogo.acaoEmAndamento || !estadoJogo.heroi) return;
   usarEspecial();
 });
 
@@ -146,7 +165,6 @@ document.getElementById("btn-passar-turno").addEventListener("click", () => {
   }
 });
 
-// Alternância de tema
 function alternarTema() {
   document.body.classList.toggle("tema-escuro");
   const escuro = document.body.classList.contains("tema-escuro");
@@ -165,7 +183,7 @@ document.getElementById("btn-reiniciar").addEventListener("click", () => {
   carregarFase(estadoJogo.faseAtual);
 });
 
-// --- Lógica de Combate e Habilidades ---
+// --- Combate e Habilidades ---
 function encontrarInimigoMaisProximo(origem) {
   let maisProximo = null;
   let menorDist = Infinity;
@@ -180,55 +198,75 @@ function encontrarInimigoMaisProximo(origem) {
   return { inimigo: maisProximo, distancia: menorDist };
 }
 
+function encontrarInimigoProximoAoPonto(x, y, raioBusca = 65) {
+  let escolhido = null;
+  let menor = raioBusca;
+  for (const ini of estadoJogo.inimigos) {
+    if (ini.hp <= 0) continue;
+    const d = Math.hypot(ini.x - x, ini.y - y);
+    if (d <= menor) {
+      menor = d;
+      escolhido = ini;
+    }
+  }
+  return escolhido;
+}
+
 function entrarEmCombate() {
   if (estadoJogo.modo !== "exploracao") return;
   estadoJogo.modo = "combate";
   estadoJogo.turno = "jogador";
   estadoJogo.heroi.movimentoRestante = estadoJogo.heroi.movimentoPorTurno;
-  estadoJogo.destinoClique = null;
-  registrarLog("Combate iniciado! Seu turno: posicione-se dentro do círculo azul e ataque.");
+  registrarLog("Combate por turnos! Use WASD para andar, Clique para Básico e E para Especial.");
   atualizarHUD();
 }
 
-function usarAtaqueBasico() {
+function lancarAtaqueBasicoNoPonto(alvoX, alvoY) {
   const h = estadoJogo.heroi;
-  const { inimigo, distancia } = encontrarInimigoMaisProximo(h);
-  if (!inimigo) return;
+  const alvoInimigo = encontrarInimigoProximoAoPonto(alvoX, alvoY, 70) || encontrarInimigoMaisProximo(h).inimigo;
+  if (!alvoInimigo) return;
 
   if (estadoJogo.modo === "exploracao") entrarEmCombate();
 
   if (h.id === "mimi") {
-    if (distancia > h.ataqueBasico.alcance) {
-      registrarLog("Alvo muito longe para a varinha! Aproxime-se um pouco.");
+    const dist = Math.hypot(alvoInimigo.x - h.x, alvoInimigo.y - h.y);
+    if (dist > h.ataqueBasico.alcance) {
+      registrarLog("Mimi Moon precisa se aproximar mais para lançar a magia da varinha!");
       return;
     }
     estadoJogo.acaoEmAndamento = true;
     const danoFinal = Math.round(h.ataqueBasico.dano * h.bonusDano);
-    dispararProjetil(h.x, h.y, inimigo, "#f0abfc", "estrela", () => {
-      aplicarDanoInimigo(inimigo, danoFinal);
+    dispararProjetil(h.x, h.y - 10, alvoInimigo, "#f5d0fe", "magia_fada", () => {
+      gerarParticulas(alvoInimigo.x, alvoInimigo.y, "#f0abfc", 18, "estrela");
+      aplicarDanoInimigo(alvoInimigo, danoFinal);
       ganharEnergia(h.ataqueBasico.ganhaEnergia);
       finalizarAcaoJogador();
     });
   } else if (h.id === "kravenia") {
-    const perto = distancia <= h.ataqueBasico.alcancePerto;
-    if (!perto && distancia > h.ataqueBasico.alcanceLonge) {
-      registrarLog("Inimigo fora de alcance! Chegue mais perto.");
+    const dist = Math.hypot(alvoInimigo.x - h.x, alvoInimigo.y - h.y);
+    const perto = dist <= h.ataqueBasico.alcancePerto;
+
+    if (!perto && dist > h.ataqueBasico.alcanceLonge) {
+      registrarLog("Inimigo fora do alcance dos espinhos de cabelo!");
       return;
     }
+
     estadoJogo.acaoEmAndamento = true;
     if (perto) {
-      // Ataque de perto: garras com sangue
+      // Ataque básico de perto: unhas e sangue
       const danoFinal = Math.round(h.ataqueBasico.danoPerto * h.bonusDano);
-      gerarParticulas(inimigo.x, inimigo.y, "#dc2626", 22, "sangue");
-      registrarLog("Kravenia rasga o inimigo de perto com suas unhas!");
-      aplicarDanoInimigo(inimigo, danoFinal);
+      gerarParticulas(alvoInimigo.x, alvoInimigo.y, "#dc2626", 26, "sangue");
+      adicionarTextoFlutuante(alvoInimigo.x, alvoInimigo.y - 26, "Garras!", "#f87171");
+      registrarLog("Kravenia ataca de perto com as unhas e faz sangue jorrar!");
+      aplicarDanoInimigo(alvoInimigo, danoFinal);
       ganharEnergia(h.ataqueBasico.ganhaEnergia);
-      setTimeout(finalizarAcaoJogador, 350);
+      setTimeout(finalizarAcaoJogador, 380);
     } else {
-      // Ataque de longe: espinhos de cabelo
+      // Ataque básico de longe: espinhos de cabelo
       const danoFinal = Math.round(h.ataqueBasico.danoLonge * h.bonusDano);
-      dispararProjetil(h.x, h.y, inimigo, "#27272a", "espinho", () => {
-        aplicarDanoInimigo(inimigo, danoFinal);
+      dispararProjetil(h.x, h.y - 8, alvoInimigo, "#27272a", "espinho_cabelo", () => {
+        gerarParticulas(alvoInimigo.x, alvoInimigo.y, "#3f3f46", 14, "cabelo");
+        aplicarDanoInimigo(alvoInimigo, danoFinal);
         ganharEnergia(h.ataqueBasico.ganhaEnergia);
         finalizarAcaoJogador();
       });
@@ -238,32 +276,46 @@ function usarAtaqueBasico() {
 
 function usarEspecial() {
   const h = estadoJogo.heroi;
-  if (h.energia < h.especial.custoEnergia) return;
+  if (h.energia < h.especial.custoEnergia) {
+    registrarLog(`Energia insuficiente para o Especial (precisa de ${h.especial.custoEnergia}).`);
+    return;
+  }
+
   if (estadoJogo.modo === "exploracao") entrarEmCombate();
 
   if (h.id === "mimi") {
     h.energia -= h.especial.custoEnergia;
     estadoJogo.acaoEmAndamento = true;
-    registrarLog("Mimi Moon invoca uma Chuva de Estrelas!");
+    registrarLog("Mimi Moon conjura Chuva de Estrelas caindo do céu!");
     const danoFinal = Math.round(h.especial.dano * h.bonusDano);
 
-    estadoJogo.inimigos.forEach((ini, i) => {
+    estadoJogo.inimigos.forEach((ini, idx) => {
       if (ini.hp <= 0) return;
-      setTimeout(() => {
-        gerarParticulas(ini.x, ini.y, "#fde047", 24, "estrela");
-        aplicarDanoInimigo(ini, danoFinal);
-      }, i * 180);
+      for (let k = 0; k < 3; k++) {
+        setTimeout(() => {
+          const offsetX = (Math.random() - 0.5) * 45;
+          const offsetY = (Math.random() - 0.5) * 45;
+          estadoJogo.estrelasCaindo.push({
+            x: ini.x + offsetX - 80,
+            y: -20 - k * 35,
+            alvoX: ini.x + offsetX,
+            alvoY: ini.y + offsetY,
+            dano: k === 0 ? danoFinal : 0,
+            alvo: ini
+          });
+        }, idx * 160 + k * 110);
+      }
     });
 
-    setTimeout(finalizarAcaoJogador, 750);
+    setTimeout(finalizarAcaoJogador, 950);
   } else if (h.id === "kravenia") {
     // 10% de chance de virar Domínio Capilar
     if (Math.random() < 0.1) {
       h.energia -= h.especial.custoEnergia;
       estadoJogo.acaoEmAndamento = true;
-      estadoJogo.dominioCapilarTimer = 2.4;
-      registrarLog("ESPECIAL SECRETO! Kravenia ativa o DOMÍNIO CAPILAR em toda a arena!");
-      adicionarFala(h.x, h.y - 32, "Domínio Capilar!");
+      estadoJogo.dominioCapilarTimer = 2.6;
+      registrarLog("ESPECIAL SECRETO! Domínio Capilar cobre toda a arena e prende os inimigos!");
+      adicionarFala(h.x, h.y - 42, "Domínio Capilar!");
 
       estadoJogo.inimigos.forEach((ini) => {
         if (ini.hp <= 0) return;
@@ -272,13 +324,13 @@ function usarEspecial() {
         aplicarDanoInimigo(ini, h.especial.danoDominio);
       });
 
-      setTimeout(finalizarAcaoJogador, 1100);
+      setTimeout(finalizarAcaoJogador, 1150);
     } else {
-      // Especial normal: voa alto e pede clique na arena
+      // Voa no alto e exibe "Clique em um lugar"
       h.voando = true;
       estadoJogo.modo = "mirando_especial";
       document.getElementById("banner-instrucao").classList.remove("oculto");
-      registrarLog("Kravenia subiu aos céus! Clique em qualquer lugar da arena para perfurar.");
+      registrarLog("Kravenia voou para o alto! Clique em um lugar da arena para perfurar.");
     }
   }
   atualizarHUD();
@@ -288,6 +340,7 @@ function executarEspecialKravenia(alvoX, alvoY) {
   const h = estadoJogo.heroi;
   h.energia -= h.especial.custoEnergia;
   h.voando = false;
+  h.bolaCabelo = true;
   estadoJogo.modo = "combate";
   estadoJogo.acaoEmAndamento = true;
   document.getElementById("banner-instrucao").classList.add("oculto");
@@ -295,23 +348,26 @@ function executarEspecialKravenia(alvoX, alvoY) {
   h.x = Math.max(40, Math.min(canvas.width - 40, alvoX));
   h.y = Math.max(40, Math.min(canvas.height - 40, alvoY));
 
-  gerarParticulas(h.x, h.y, "#18181b", 35, "cabelo");
-  registrarLog("Kravenia mergulha em esfera de cabelo perfurando o solo!");
+  gerarParticulas(h.x, h.y, "#18181b", 38, "cabelo");
+  registrarLog("Kravenia vira uma esfera de cabelo e perfura o local escolhido!");
 
   let acertou = false;
   estadoJogo.inimigos.forEach((ini) => {
     if (ini.hp <= 0) return;
-    if (Math.hypot(ini.x - h.x, ini.y - h.y) <= 115) {
+    if (Math.hypot(ini.x - h.x, ini.y - h.y) <= 120) {
       acertou = true;
       aplicarDanoInimigo(ini, h.especial.dano);
     }
   });
 
   if (!acertou) {
-    adicionarTextoFlutuante(h.x, h.y - 25, "Perfuração no solo!", "#a1a1aa");
+    adicionarTextoFlutuante(h.x, h.y - 28, "Perfuração!", "#d4d4d8");
   }
 
-  setTimeout(finalizarAcaoJogador, 550);
+  setTimeout(() => {
+    h.bolaCabelo = false;
+    finalizarAcaoJogador();
+  }, 500);
 }
 
 function finalizarAcaoJogador() {
@@ -320,11 +376,11 @@ function finalizarAcaoJogador() {
   if (estadoJogo.modo === "combate") {
     iniciarTurnoInimigos();
   }
+  atualizarHUD();
 }
 
 function iniciarTurnoInimigos() {
   estadoJogo.turno = "inimigo";
-  estadoJogo.destinoClique = null;
   atualizarHUD();
 
   const vivos = estadoJogo.inimigos.filter((i) => i.hp > 0);
@@ -336,22 +392,20 @@ function iniciarTurnoInimigos() {
 
       if (ini.presoTurnos > 0) {
         ini.presoTurnos--;
-        adicionarTextoFlutuante(ini.x, ini.y - 22, "Preso nos cabelos!", "#a855f7");
+        adicionarTextoFlutuante(ini.x, ini.y - 24, "Preso nos cabelos!", "#c084fc");
         return;
       }
 
       const h = estadoJogo.heroi;
       const dist = Math.hypot(h.x - ini.x, h.y - ini.y);
 
-      // Inimigo avança em direção ao herói
       if (dist > 65) {
-        const passo = Math.min(110, dist - 55);
+        const passo = Math.min(105, dist - 55);
         const ang = Math.atan2(h.y - ini.y, h.x - ini.x);
         ini.x += Math.cos(ang) * passo;
         ini.y += Math.sin(ang) * passo;
       }
 
-      // Se estiver perto após mover, ataca
       if (Math.hypot(h.x - ini.x, h.y - ini.y) <= 85) {
         resolverAtaqueInimigo(ini);
       }
@@ -363,7 +417,7 @@ function iniciarTurnoInimigos() {
     if (estadoJogo.heroi.hp > 0 && estadoJogo.modo === "combate") {
       estadoJogo.turno = "jogador";
       estadoJogo.heroi.movimentoRestante = estadoJogo.heroi.movimentoPorTurno;
-      registrarLog("Seu turno! Mova-se ou use uma habilidade.");
+      registrarLog("Seu turno! Mova-se (WASD), clique para Básico ou aperte E para Especial.");
       atualizarHUD();
     }
   }, delay + 200);
@@ -372,60 +426,58 @@ function iniciarTurnoInimigos() {
 function resolverAtaqueInimigo(ini) {
   const h = estadoJogo.heroi;
 
-  // Passiva Mimi Moon: 5% de chance da vassoura Hoshi rebater em câmera lenta
+  // Passiva Mimi Moon: 5% de chance de rebater em câmera lenta
   if (h.id === "mimi" && Math.random() < 0.05) {
-    estadoJogo.timeScale = 0.25;
-    estadoJogo.slowMoTimer = 1.4;
-    adicionarFala(h.x, h.y - 35, "Obrigada, Hoshi!");
-    registrarLog("Hoshi rebateu o ataque em câmera lenta!");
-    gerarParticulas(h.x, h.y, "#c084fc", 25, "estrela");
+    estadoJogo.timeScale = 0.22;
+    estadoJogo.slowMoTimer = 1.6;
+    adicionarFala(h.x, h.y - 45, "Obrigada, Hoshi!");
+    registrarLog("Hoshi rebateu o ataque em câmera lenta! 'Obrigada, Hoshi!'");
+    gerarParticulas(h.x, h.y, "#d8b4fe", 28, "estrela");
     aplicarDanoInimigo(ini, ini.dano);
     verificarVitoriaArena();
     return;
   }
 
-  // Passiva Kravenia: 15% de chance de teleportar atrás do inimigo, perfurar e voltar
+  // Passiva Kravenia: 15% de chance de teleportar atrás, perfurar e voltar
   if (h.id === "kravenia" && Math.random() < 0.15) {
     const origX = h.x;
     const origY = h.y;
     const ang = Math.atan2(ini.y - h.y, ini.x - h.x);
-    h.x = ini.x + Math.cos(ang) * 42;
-    h.y = ini.y + Math.sin(ang) * 42;
+    h.x = ini.x + Math.cos(ang) * 44;
+    h.y = ini.y + Math.sin(ang) * 44;
 
-    gerarParticulas(ini.x, ini.y, "#18181b", 20, "cabelo");
-    adicionarTextoFlutuante(ini.x, ini.y - 25, "Contra-ataque!", "#e4e4e7");
-    registrarLog("Kravenia teleportou atrás do inimigo e o perfurou!");
-    aplicarDanoInimigo(ini, 28);
+    gerarParticulas(ini.x, ini.y, "#18181b", 22, "cabelo");
+    adicionarTextoFlutuante(ini.x, ini.y - 28, "Perfuração das Sombras!", "#e4e4e7");
+    registrarLog("Kravenia teleportou atrás do inimigo, perfurou com o cabelo e voltou!");
+    aplicarDanoInimigo(ini, 30);
 
     setTimeout(() => {
       h.x = origX;
       h.y = origY;
-    }, 320);
+    }, 340);
 
     verificarVitoriaArena();
     return;
   }
 
-  // Dano normal recebido
   h.hp = Math.max(0, h.hp - ini.dano);
-  adicionarTextoFlutuante(h.x, h.y - 22, `-${ini.dano}`, "#ef4444");
+  adicionarTextoFlutuante(h.x, h.y - 26, `-${ini.dano}`, "#ef4444");
   registrarLog(`${ini.nome} causou ${ini.dano} de dano!`);
 
-  // Passiva Mimi Moon: Reviver 1x
+  // Passiva Mimi Moon: Ressuscita 1x
   if (h.hp === 0 && h.id === "mimi" && !h.reviveu) {
     h.reviveu = true;
     h.hp = Math.round(h.hpMax * 0.65);
     h.bonusDano = 1.25;
     h.auraRoxa = true;
 
-    // Foge na vassoura para longe do inimigo
     const angFuga = Math.atan2(h.y - ini.y, h.x - ini.x);
-    h.x = Math.max(60, Math.min(canvas.width - 60, h.x + Math.cos(angFuga) * 240));
-    h.y = Math.max(60, Math.min(canvas.height - 60, h.y + Math.sin(angFuga) * 240));
+    h.x = Math.max(65, Math.min(canvas.width - 65, h.x + Math.cos(angFuga) * 240));
+    h.y = Math.max(65, Math.min(canvas.height - 65, h.y + Math.sin(angFuga) * 240));
 
-    adicionarFala(h.x, h.y - 38, "Hahaha!");
-    gerarParticulas(h.x, h.y, "#9333ea", 35, "estrela");
-    registrarLog("Mimi Moon reviveu com aura roxa, orbes de energia e +25% de dano!");
+    adicionarFala(h.x, h.y - 45, "Hahaha!");
+    gerarParticulas(h.x, h.y, "#a855f7", 36, "estrela");
+    registrarLog("Mimi Moon gritou 'Hahaha!', fugiu com Hoshi e voltou com aura roxa, orbes e +25% de dano!");
   } else if (h.hp === 0) {
     exibirModalFim("Derrota", `${h.nome} caiu na arena. Clique abaixo para tentar novamente.`);
   }
@@ -434,10 +486,11 @@ function resolverAtaqueInimigo(ini) {
 }
 
 function aplicarDanoInimigo(ini, dano) {
+  if (dano <= 0) return;
   ini.hp = Math.max(0, ini.hp - dano);
-  adicionarTextoFlutuante(ini.x, ini.y - 20, `-${dano}`, "#facc15");
+  adicionarTextoFlutuante(ini.x, ini.y - 24, `-${dano}`, "#facc15");
   if (ini.hp === 0) {
-    gerarParticulas(ini.x, ini.y, ini.cor, 20, "normal");
+    gerarParticulas(ini.x, ini.y, ini.cor, 22, "normal");
   }
 }
 
@@ -447,12 +500,173 @@ function verificarVitoriaArena() {
     estadoJogo.modo = "portal";
     estadoJogo.turno = "jogador";
     estadoJogo.portal.ativo = true;
-    registrarLog("Todos os inimigos foram derrotados! Um portal mágico se abriu à direita — caminhe até ele!");
+    registrarLog("Arena limpa! O portal mágico se abriu — vá até ele para avançar de fase!");
     atualizarHUD();
   }
 }
 
-// --- Auxiliares Visuais e Loop ---
+// --- Desenho Customizado das Personagens ---
+function desenharPersonagem(c, id, x, y, escala = 1, tempo = 0, auraRoxa = false, bolaCabelo = false) {
+  c.save();
+  c.translate(x, y);
+  c.scale(escala, escala);
+
+  if (auraRoxa) {
+    c.beginPath();
+    c.arc(0, -6, 36, 0, Math.PI * 2);
+    c.fillStyle = "rgba(168, 85, 247, 0.28)";
+    c.fill();
+  }
+
+  if (bolaCabelo) {
+    c.beginPath();
+    c.arc(0, 0, 24, 0, Math.PI * 2);
+    c.fillStyle = "#18181b";
+    c.fill();
+    c.strokeStyle = "#71717a";
+    c.lineWidth = 3;
+    c.stroke();
+    c.restore();
+    return;
+  }
+
+  if (id === "mimi") {
+    // Vassoura Hoshi na diagonal
+    c.save();
+    c.rotate(-0.22);
+    c.strokeStyle = "#78350f";
+    c.lineWidth = 4;
+    c.beginPath();
+    c.moveTo(-26, 14);
+    c.lineTo(24, 6);
+    c.stroke();
+    // Cerdas roxas da vassoura
+    c.fillStyle = "#581c87";
+    c.beginPath();
+    c.ellipse(-30, 15, 11, 7, -0.2, 0, Math.PI * 2);
+    c.fill();
+    c.restore();
+
+    // Meias listradas roxo e branco + sapatos magenta
+    c.strokeStyle = "#e9d5ff";
+    c.lineWidth = 4;
+    c.beginPath();
+    c.moveTo(-4, 10);
+    c.lineTo(-6, 24);
+    c.moveTo(4, 10);
+    c.lineTo(7, 24);
+    c.stroke();
+    c.fillStyle = "#db2777";
+    c.fillRect(-9, 23, 6, 4);
+    c.fillRect(5, 23, 6, 4);
+
+    // Vestido roxo
+    c.fillStyle = "#7e22ce";
+    c.beginPath();
+    c.moveTo(-8, -4);
+    c.lineTo(8, -4);
+    c.lineTo(14, 13);
+    c.lineTo(-14, 13);
+    c.closePath();
+    c.fill();
+
+    // Cabelo escuro comprido ondulado
+    c.fillStyle = "#1e1b2e";
+    c.beginPath();
+    c.ellipse(-6, -6, 9, 15, 0.2, 0, Math.PI * 2);
+    c.fill();
+
+    // Rosto e gatinho preto
+    c.fillStyle = "#fde68a";
+    c.beginPath();
+    c.arc(1, -11, 6.5, 0, Math.PI * 2);
+    c.fill();
+
+    c.fillStyle = "#09090b";
+    c.beginPath();
+    c.arc(9, 4, 5.5, 0, Math.PI * 2);
+    c.fill();
+
+    // Chapéu pontudo roxo com faixa magenta
+    c.fillStyle = "#581c87";
+    c.beginPath();
+    c.ellipse(0, -16, 18, 5, -0.08, 0, Math.PI * 2);
+    c.fill();
+    c.beginPath();
+    c.moveTo(-10, -16);
+    c.lineTo(2, -36);
+    c.lineTo(11, -16);
+    c.closePath();
+    c.fill();
+
+    c.strokeStyle = "#ec4899";
+    c.lineWidth = 2.5;
+    c.beginPath();
+    c.moveTo(-9, -18);
+    c.lineTo(10, -18);
+    c.stroke();
+
+    // Varinha com ponta de estrela
+    const brilho = Math.sin(tempo * 8) * 2;
+    c.strokeStyle = "#f5d0fe";
+    c.lineWidth = 2.5;
+    c.beginPath();
+    c.moveTo(11, 0);
+    c.lineTo(23, -12);
+    c.stroke();
+    c.fillStyle = "#fef08a";
+    c.beginPath();
+    c.arc(24, -13, 4 + brilho * 0.4, 0, Math.PI * 2);
+    c.fill();
+  } else if (id === "kravenia") {
+    // Longos cabelos escuros envolvendo a silhueta e o chão
+    c.fillStyle = "#18181b";
+    c.beginPath();
+    c.ellipse(-10, 4, 12, 22, 0.35, 0, Math.PI * 2);
+    c.fill();
+    c.beginPath();
+    c.ellipse(10, 6, 11, 20, -0.35, 0, Math.PI * 2);
+    c.fill();
+    c.beginPath();
+    c.ellipse(0, 22, 18, 6, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // Corpo envolto em mechas
+    c.fillStyle = "#27272a";
+    c.beginPath();
+    c.moveTo(-6, -6);
+    c.lineTo(6, -6);
+    c.lineTo(9, 18);
+    c.lineTo(-9, 18);
+    c.closePath();
+    c.fill();
+
+    // Cabeça e cabelo volumoso escuro
+    c.fillStyle = "#e7e5e4";
+    c.beginPath();
+    c.arc(0, -12, 6.5, 0, Math.PI * 2);
+    c.fill();
+
+    c.fillStyle = "#09090b";
+    c.beginPath();
+    c.arc(-2, -14, 8, 0, Math.PI * 2);
+    c.fill();
+
+    // Unhas longas afiadas
+    c.strokeStyle = "#d4d4d8";
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(7, -1);
+    c.lineTo(16, -5);
+    c.moveTo(7, 2);
+    c.lineTo(17, 1);
+    c.stroke();
+  }
+
+  c.restore();
+}
+
+// --- Loop e Renderização ---
 function ganharEnergia(qtd) {
   const h = estadoJogo.heroi;
   h.energia = Math.min(h.energiaMax, h.energia + qtd);
@@ -460,13 +674,13 @@ function ganharEnergia(qtd) {
 }
 
 function dispararProjetil(x, y, alvo, cor, tipo, aoChegar) {
-  estadoJogo.projeteis.push({ x, y, alvo, cor, tipo, velocidade: 11, aoChegar });
+  estadoJogo.projeteis.push({ x, y, alvo, cor, tipo, velocidade: 12, aoChegar });
 }
 
 function gerarParticulas(x, y, cor, qtd, tipo) {
   for (let i = 0; i < qtd; i++) {
     const ang = Math.random() * Math.PI * 2;
-    const vel = 1.5 + Math.random() * 4;
+    const vel = 1.5 + Math.random() * 4.5;
     estadoJogo.particulas.push({
       x,
       y,
@@ -484,7 +698,7 @@ function adicionarTextoFlutuante(x, y, texto, cor) {
 }
 
 function adicionarFala(x, y, texto) {
-  estadoJogo.falas.push({ x, y, texto, vida: 1.8 });
+  estadoJogo.falas.push({ x, y, texto, vida: 2.0 });
 }
 
 function registrarLog(msg) {
@@ -524,10 +738,12 @@ function exibirModalFim(titulo, msg) {
   document.getElementById("modal-fim").classList.remove("oculto");
 }
 
-// --- Atualização Física e Renderização ---
 function atualizar(dt) {
   const h = estadoJogo.heroi;
   if (!h || h.hp <= 0) return;
+
+  h.tempoAnim += dt * estadoJogo.timeScale;
+  h.anguloOrbe += 0.06 * estadoJogo.timeScale;
 
   if (estadoJogo.slowMoTimer > 0) {
     estadoJogo.slowMoTimer -= dt;
@@ -538,9 +754,7 @@ function atualizar(dt) {
     estadoJogo.dominioCapilarTimer -= dt;
   }
 
-  h.anguloOrbe += 0.05 * estadoJogo.timeScale;
-
-  // Movimentação do Jogador
+  // Movimentação livre com WASD / Setas
   if (estadoJogo.turno === "jogador" && !estadoJogo.acaoEmAndamento && estadoJogo.modo !== "mirando_especial") {
     let dx = 0;
     let dy = 0;
@@ -550,21 +764,11 @@ function atualizar(dt) {
     if (estadoJogo.teclas["d"] || estadoJogo.teclas["arrowright"]) dx += 1;
 
     if (dx !== 0 || dy !== 0) {
-      estadoJogo.destinoClique = null;
       const len = Math.hypot(dx, dy);
-      moverHeroi((dx / len) * 3.4, (dy / len) * 3.4);
-    } else if (estadoJogo.destinoClique) {
-      const dist = Math.hypot(estadoJogo.destinoClique.x - h.x, estadoJogo.destinoClique.y - h.y);
-      if (dist > 4) {
-        const ang = Math.atan2(estadoJogo.destinoClique.y - h.y, estadoJogo.destinoClique.x - h.x);
-        moverHeroi(Math.cos(ang) * 3.4, Math.sin(ang) * 3.4);
-      } else {
-        estadoJogo.destinoClique = null;
-      }
+      moverHeroi((dx / len) * 3.8, (dy / len) * 3.8);
     }
   }
 
-  // Checar aproximação com inimigos na exploração
   if (estadoJogo.modo === "exploracao") {
     const { distancia } = encontrarInimigoMaisProximo(h);
     if (distancia < 230) {
@@ -572,14 +776,13 @@ function atualizar(dt) {
     }
   }
 
-  // Checar entrada no portal
   if (estadoJogo.portal.ativo) {
     estadoJogo.portal.angulo += 0.05;
     if (Math.hypot(h.x - estadoJogo.portal.x, h.y - estadoJogo.portal.y) < estadoJogo.portal.raio + h.raio) {
       estadoJogo.faseAtual++;
       if (estadoJogo.faseAtual >= FASES.length) {
         estadoJogo.portal.ativo = false;
-        exibirModalFim("Vitória Suprema!", "Você conquistou todas as fases da arena!");
+        exibirModalFim("Vitória Suprema!", "Você concluiu todas as fases da arena!");
         estadoJogo.faseAtual = 0;
       } else {
         carregarFase(estadoJogo.faseAtual);
@@ -587,7 +790,19 @@ function atualizar(dt) {
     }
   }
 
-  // Atualizar projéteis
+  // Estrelas caindo do céu (Especial da Mimi Moon)
+  for (let i = estadoJogo.estrelasCaindo.length - 1; i >= 0; i--) {
+    const st = estadoJogo.estrelasCaindo[i];
+    st.x += (st.alvoX - st.x) * 0.16 * estadoJogo.timeScale;
+    st.y += 11 * estadoJogo.timeScale;
+    if (st.y >= st.alvoY) {
+      gerarParticulas(st.alvoX, st.alvoY, "#fde047", 12, "estrela");
+      if (st.dano > 0) aplicarDanoInimigo(st.alvo, st.dano);
+      estadoJogo.estrelasCaindo.splice(i, 1);
+    }
+  }
+
+  // Projéteis
   for (let i = estadoJogo.projeteis.length - 1; i >= 0; i--) {
     const p = estadoJogo.projeteis[i];
     const dist = Math.hypot(p.alvo.x - p.x, p.alvo.y - p.y);
@@ -601,7 +816,6 @@ function atualizar(dt) {
     }
   }
 
-  // Atualizar partículas e textos
   estadoJogo.particulas.forEach((pt) => {
     pt.x += pt.vx * estadoJogo.timeScale;
     pt.y += pt.vy * estadoJogo.timeScale;
@@ -626,21 +840,18 @@ function moverHeroi(vx, vy) {
   const distPasso = Math.hypot(vx, vy);
 
   if (estadoJogo.modo === "combate") {
-    if (h.movimentoRestante <= 0) {
-      estadoJogo.destinoClique = null;
-      return;
-    }
+    if (h.movimentoRestante <= 0) return;
     h.movimentoRestante = Math.max(0, h.movimentoRestante - distPasso);
   }
 
-  h.x = Math.max(28, Math.min(canvas.width - 28, h.x + vx));
-  h.y = Math.max(28, Math.min(canvas.height - 28, h.y + vy));
+  h.x = Math.max(32, Math.min(canvas.width - 32, h.x + vx));
+  h.y = Math.max(32, Math.min(canvas.height - 32, h.y + vy));
 }
 
 function desenhar() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  // Grade sutil do chão
+  // Grade da arena
   ctx.strokeStyle = "rgba(124, 58, 237, 0.09)";
   ctx.lineWidth = 1;
   for (let x = 0; x < canvas.width; x += 48) {
@@ -656,16 +867,16 @@ function desenhar() {
     ctx.stroke();
   }
 
-  // Efeito visual do Domínio Capilar no chão inteiro
+  // Domínio Capilar cobrindo toda a arena
   if (estadoJogo.dominioCapilarTimer > 0) {
-    ctx.fillStyle = "rgba(18, 16, 22, 0.72)";
+    ctx.fillStyle = "rgba(18, 16, 22, 0.78)";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = "#52525b";
+    ctx.strokeStyle = "#71717a";
     ctx.lineWidth = 2;
-    for (let i = 0; i < 38; i++) {
+    for (let i = 0; i < 40; i++) {
       ctx.beginPath();
-      ctx.moveTo(0, i * 15);
-      ctx.bezierCurveTo(320, i * 15 + 30, 640, i * 15 - 30, canvas.width, i * 15);
+      ctx.moveTo(0, i * 14);
+      ctx.bezierCurveTo(320, i * 14 + 34, 640, i * 14 - 34, canvas.width, i * 14);
       ctx.stroke();
     }
   }
@@ -694,48 +905,34 @@ function desenhar() {
 
   const h = estadoJogo.heroi;
   if (h) {
-    // Indicador de alcance de movimento no turno
     if (estadoJogo.modo === "combate" && estadoJogo.turno === "jogador" && h.movimentoRestante > 0) {
       ctx.beginPath();
       ctx.arc(h.x, h.y, h.movimentoRestante, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(59, 130, 246, 0.45)";
+      ctx.strokeStyle = "rgba(59, 130, 246, 0.35)";
       ctx.setLineDash([6, 6]);
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // Aura roxa e orbes da Mimi Moon após reviver
+    // Orbes orbitando após reviver (Mimi Moon)
     if (h.auraRoxa) {
-      ctx.beginPath();
-      ctx.arc(h.x, h.y, h.raio + 14, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(168, 85, 247, 0.25)";
-      ctx.fill();
-
       for (let i = 0; i < 3; i++) {
         const ang = h.anguloOrbe + (i * Math.PI * 2) / 3;
-        const ox = h.x + Math.cos(ang) * 32;
-        const oy = h.y + Math.sin(ang) * 32;
+        const ox = h.x + Math.cos(ang) * 34;
+        const oy = h.y + Math.sin(ang) * 34;
         ctx.beginPath();
-        ctx.arc(ox, oy, 5, 0, Math.PI * 2);
+        ctx.arc(ox, oy, 5.5, 0, Math.PI * 2);
         ctx.fillStyle = "#e879f9";
         ctx.fill();
       }
     }
 
-    // Corpo do Herói (se não estiver voando alto no especial da Kravenia)
     if (!h.voando) {
-      ctx.beginPath();
-      ctx.arc(h.x, h.y, h.raio, 0, Math.PI * 2);
-      ctx.fillStyle = h.corPrincipal;
-      ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = h.corSecundaria;
-      ctx.stroke();
-
-      ctx.fillStyle = "#fff";
+      desenharPersonagem(ctx, h.id, h.x, h.y, 1.05, h.tempoAnim, h.auraRoxa, h.bolaCabelo);
+      ctx.fillStyle = estadoJogo.timeScale < 1 ? "#c084fc" : "#a1a1aa";
       ctx.font = "bold 12px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(h.nome, h.x, h.y - h.raio - 8);
+      ctx.fillText(h.nome, h.x, h.y - 42);
     }
   }
 
@@ -747,7 +944,12 @@ function desenhar() {
     ctx.fillStyle = ini.cor;
     ctx.fill();
 
-    // Barra de vida do inimigo
+    if (ini.presoTurnos > 0) {
+      ctx.strokeStyle = "#18181b";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(ini.x - ini.raio - 4, ini.y - ini.raio - 4, (ini.raio + 4) * 2, (ini.raio + 4) * 2);
+    }
+
     const larg = 44;
     ctx.fillStyle = "#27272a";
     ctx.fillRect(ini.x - larg / 2, ini.y - ini.raio - 14, larg, 6);
@@ -755,25 +957,32 @@ function desenhar() {
     ctx.fillRect(ini.x - larg / 2, ini.y - ini.raio - 14, larg * (ini.hp / ini.hpMax), 6);
   });
 
+  // Estrelas caindo
+  estadoJogo.estrelasCaindo.forEach((st) => {
+    ctx.fillStyle = "#fde047";
+    ctx.beginPath();
+    ctx.arc(st.x, st.y, 7, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
   // Projéteis
   estadoJogo.projeteis.forEach((p) => {
     ctx.beginPath();
-    ctx.arc(p.x, p.y, p.tipo === "estrela" ? 7 : 5, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, p.tipo === "espinho_cabelo" ? 5 : 7, 0, Math.PI * 2);
     ctx.fillStyle = p.cor;
     ctx.fill();
   });
 
-  // Partículas
+  // Partículas (incluindo sangue da Kravenia)
   estadoJogo.particulas.forEach((pt) => {
     ctx.globalAlpha = Math.max(0, pt.vida);
     ctx.beginPath();
-    ctx.arc(pt.x, pt.y, pt.tipo === "sangue" ? 4.5 : 3.5, 0, Math.PI * 2);
+    ctx.arc(pt.x, pt.y, pt.tipo === "sangue" ? 5 : 3.5, 0, Math.PI * 2);
     ctx.fillStyle = pt.cor;
     ctx.fill();
     ctx.globalAlpha = 1;
   });
 
-  // Textos de dano
   estadoJogo.textosFlutuantes.forEach((t) => {
     ctx.fillStyle = t.cor;
     ctx.font = "bold 15px sans-serif";
@@ -781,12 +990,11 @@ function desenhar() {
     ctx.fillText(t.texto, t.x, t.y);
   });
 
-  // Balões de fala (Mimi / Kravenia)
   estadoJogo.falas.forEach((f) => {
     ctx.fillStyle = "#18181b";
-    ctx.fillRect(f.x - 65, f.y - 18, 130, 24);
+    ctx.fillRect(f.x - 72, f.y - 18, 144, 24);
     ctx.strokeStyle = "#a855f7";
-    ctx.strokeRect(f.x - 65, f.y - 18, 130, 24);
+    ctx.strokeRect(f.x - 72, f.y - 18, 144, 24);
     ctx.fillStyle = "#fff";
     ctx.font = "bold 12px sans-serif";
     ctx.textAlign = "center";
