@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Crônicas de Éter — RPG Tático</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Tela de Seleção de Personagem -->
+  <section id="tela-selecao" class="tela ativa">
+    <div class="cabecalho-selecao">
+      <div class="topo-controles">
+        <h1>Crônicas de Éter</h1>
+        <button id="btn-tema" class="btn-secundario" title="Alternar tema">Tema: Claro</button>
+      </div>
+      <p class="subtitulo">Escolha seu campeão para adentrar a arena</p>
+    </div>
+
+    <div id="lista-herois" class="grid-herois"></div>
+  </section>
+
+  <!-- Tela Principal do Jogo -->
+  <section id="tela-jogo" class="tela">
+    <header class="hud-topo">
+      <div class="info-fase">
+        <span id="badge-fase" class="badge">Fase 1</span>
+        <span id="badge-estado" class="badge estado-exploracao">Exploração Livre</span>
+      </div>
+
+      <div class="status-heroi">
+        <strong id="hud-nome-heroi">Herói</strong>
+        <div class="barras">
+          <div class="barra-container">
+            <span>HP</span>
+            <div class="barra-fundo"><div id="barra-hp" class="barra-preenchimento hp"></div></div>
+            <small id="texto-hp">100/100</small>
+          </div>
+          <div class="barra-container">
+            <span>Energia</span>
+            <div class="barra-fundo"><div id="barra-energia" class="barra-preenchimento energia"></div></div>
+            <small id="texto-energia">0/100</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="acoes-topo">
+        <button id="btn-tema-jogo" class="btn-secundario">Tema</button>
+        <button id="btn-voltar-menu" class="btn-secundario">Trocar Herói</button>
+      </div>
+    </header>
+
+    <div class="area-arena">
+      <canvas id="arena-canvas" width="960" height="540"></canvas>
+      <div id="banner-instrucao" class="banner-instrucao oculto">Clique em um lugar</div>
+    </div>
+
+    <footer class="hud-inferior">
+      <div id="log-batalha" class="log-batalha">Use WASD ou clique no chão para andar pela arena.</div>
+
+      <div class="painel-habilidades">
+        <button id="btn-basico" class="btn-skill">
+          <strong id="nome-basico">Ataque Básico</strong>
+          <small id="desc-basico">+25 Energia</small>
+        </button>
+
+        <button id="btn-especial" class="btn-skill especial">
+          <strong id="nome-especial">Especial</strong>
+          <small id="desc-especial">60 Energia</small>
+        </button>
+
+        <button id="btn-passar-turno" class="btn-skill neutro" disabled>
+          <strong>Passar Turno</strong>
+          <small>Encerrar vez</small>
+        </button>
+      </div>
+    </footer>
+  </section>
+
+  <!-- Modal de Game Over / Vitória -->
+  <div id="modal-fim" class="modal oculto">
+    <div class="modal-caixa">
+      <h2 id="modal-titulo">Derrota</h2>
+      <p id="modal-mensagem">Você caiu em combate.</p>
+      <button id="btn-reiniciar" class="btn-primario">Tentar Novamente</button>
+    </div>
+  </div>
+
+  <script src="data.js"></script>
+  <script src="engine.js"></script>
+</body>
+</html>
